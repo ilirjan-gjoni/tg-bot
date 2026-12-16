@@ -1,0 +1,32 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "tg-bot",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"observability": {
+		"enabled": true
+	},
+	"vars": {
+		// The OpenBot routine that answers the messages. Not a secret: every request is signed.
+		"OPENBOT_WEBHOOK_URL": "https://signal.openbot.run/v1/webhooks/6c27275f-3206-4e6d-ae7d-d8a2b081f2a5",
+		// How many past messages go along with each new one.
+		"HISTORY_LIMIT": "20",
+		// How many messages one person can send per hour. Each one uses your AI plan.
+		"HOURLY_LIMIT": "30"
+	},
+	// Set these with: npx wrangler secret put <NAME>
+	"secrets": {
+		"required": [
+			"TELEGRAM_BOT_TOKEN",
+			"OPENBOT_WEBHOOK_SECRET"
+		]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "tg-bot",
+			"database_id": "8fb83896-7825-4f0e-b4e6-ced8be866055"
+		}
+	]
+	// "npm run db:create" adds the database here.
+}

@@ -1,0 +1,17 @@
+// Only for "npm test". Runs on this computer with fake keys and a throwaway database.
+{
+  "name": "tg-bot-test",
+  "main": "../src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "tg-bot-test", "database_id": "test", "migrations_dir": "../migrations" }
+  ],
+  "vars": {
+    "TELEGRAM_BOT_TOKEN": "111:FAKE",
+    "OPENBOT_WEBHOOK_SECRET": "fake-signing-secret",
+    "OPENBOT_WEBHOOK_URL": "http://127.0.0.1:8799/openbot",
+    "TELEGRAM_API_BASE": "http://127.0.0.1:8799",
+    "HISTORY_LIMIT": "4",
+    "HOURLY_LIMIT": "6"
+  }
+}
