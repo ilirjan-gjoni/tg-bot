@@ -12,6 +12,8 @@
     "OPENBOT_WEBHOOK_URL": "http://127.0.0.1:8799/openbot",
     "TELEGRAM_API_BASE": "http://127.0.0.1:8799",
     "HISTORY_LIMIT": "4",
-    "HOURLY_LIMIT": "6"
+    "HOURLY_LIMIT": "6",
+    "OWNER_ID": "500",
+    "QUIET_MINUTES": "30"
   }
 }

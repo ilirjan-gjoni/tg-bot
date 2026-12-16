@@ -5,6 +5,10 @@ export interface Env {
   OPENBOT_WEBHOOK_URL: string;
   HISTORY_LIMIT: string;
   HOURLY_LIMIT: string;
+  /** Telegram user ID of the only account that can use Chat Automation. */
+  OWNER_ID: string;
+  /** After the owner writes in a chat, the bot stays out of it for this long. */
+  QUIET_MINUTES: string;
   /** Only the local test sets this. */
   TELEGRAM_API_BASE?: string;
 }

@@ -16,7 +16,8 @@ const state = fs.mkdtempSync(path.join(os.tmpdir(), 'tg-bot-test-'));
 const worker = 'http://127.0.0.1:8798';
 
 // --- Fake Telegram and fake OpenBot ---
-const sent = []; // messages the "person" receives
+const sent = []; // messages that go out, to anyone
+const calls = []; // all other requests to Telegram, as [method, data]
 const events = []; // events OpenBot accepts
 let webhook; // what connect.mjs registers
 let openbotStatus = 202;
@@ -44,9 +45,16 @@ const fake = http.createServer(async (request, response) => {
   if (method === 'sendMessage') {
     if (telegramDown) return answer(403, { ok: false, description: 'Forbidden: bot was blocked by the user' });
     sent.push(data);
+    return answer(200, { ok: true, result: { message_id: 90_000 + sent.length } });
   }
+  calls.push([method, data]);
   if (method === 'setWebhook') webhook = data;
-  answer(200, { ok: true, result: method === 'getWebhookInfo' ? { url: webhook?.url } : true });
+  const results = {
+    getWebhookInfo: { url: webhook?.url },
+    getMe: { username: 'fake_bot', can_connect_to_business: true },
+    getBusinessConnection: connection('link-asked', owner),
+  };
+  answer(200, { ok: true, result: results[method] ?? true });
 });
 await new Promise((resolve) => fake.listen(8799, '127.0.0.1', resolve));
 
@@ -89,6 +97,19 @@ async function stop() {
 let nextUpdate = 1000;
 const ana = { id: 1, is_bot: false, first_name: 'Ana', last_name: 'Test', username: 'ana', language_code: 'en' };
 const ben = { id: 2, is_bot: false, first_name: 'Ben' };
+// Chat Automation: "owner" is OWNER_ID in test/wrangler.jsonc, and the others write to the owner's account.
+const owner = { id: 500, is_bot: false, first_name: 'Olga' };
+const cara = { id: 701, is_bot: false, first_name: 'Cara', last_name: 'Client' };
+const dan = { id: 702, is_bot: false, first_name: 'Dan' };
+const connection = (id, user, more = {}) => ({
+  id,
+  user,
+  user_chat_id: user.id,
+  date: 1,
+  rights: { can_reply: true },
+  is_enabled: true,
+  ...more,
+});
 
 const post = (route, body, headers = {}) =>
   fetch(worker + route, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
@@ -98,6 +119,22 @@ async function says(from, text, { updateId = nextUpdate++, secret = webhook.secr
   const response = await post('/telegram', { update_id: updateId, message }, { 'x-telegram-bot-api-secret-token': secret });
   return response.status;
 }
+async function update(fields, updateId = nextUpdate++) {
+  const response = await post('/telegram', { update_id: updateId, ...fields }, { 'x-telegram-bot-api-secret-token': webhook.secret_token });
+  return response.status;
+}
+/** A message in the owner's own chat with "contact". */
+function inChat(contact, from, text, { link = 'link-1', id = nextUpdate, updateId, extra = {}, edited = false } = {}) {
+  const { is_bot, ...chat } = contact;
+  const message = { message_id: id, business_connection_id: link, from, chat: { ...chat, type: 'private' }, text, ...extra };
+  return update({ [edited ? 'edited_business_message' : 'business_message']: message }, updateId);
+}
+async function press(data, from = owner) {
+  const query = { id: 'q', from, data, message: { message_id: 5, chat: { id: from.id, type: 'private' } } };
+  assert.equal(await update({ callback_query: query }), 200);
+  return calls.filter(([method]) => method === 'answerCallbackQuery').at(-1)[1].text;
+}
+const buttons = () => sent.at(-1).reply_markup.inline_keyboard[0].map((button) => button.callback_data);
 const reply = async (event, text, more = {}) => {
   const response = await post('/reply', { reply_token: event.data.reply_token, text, ...more });
   return { status: response.status, ...(await response.json()) };
@@ -105,10 +142,19 @@ const reply = async (event, text, more = {}) => {
 
 const tests = {
   async 'connect script registers the Worker'() {
-    await promisify(execFile)(process.execPath, [path.join(root, 'scripts', 'connect.mjs'), 'https://example.workers.dev'], {
+    await promisify(execFile)(process.execPath, [path.join(root, 'scripts', 'connect.mjs'), worker], {
       env: { ...process.env, TELEGRAM_BOT_TOKEN: '111:FAKE', TELEGRAM_API_BASE: 'http://127.0.0.1:8799' },
     });
-    assert.equal(webhook.url, 'https://example.workers.dev/telegram');
+    assert.equal(webhook.url, `${worker}/telegram`);
+    assert.ok(webhook.allowed_updates.includes('business_message'));
+  },
+  async 'connect script does not move another bot to this Worker'() {
+    const before = calls.length;
+    const run = promisify(execFile)(process.execPath, [path.join(root, 'scripts', 'connect.mjs'), worker], {
+      env: { ...process.env, TELEGRAM_BOT_TOKEN: '222:OTHER', TELEGRAM_API_BASE: 'http://127.0.0.1:8799' },
+    });
+    await assert.rejects(run, /token of another bot/);
+    assert.equal(calls.length, before);
   },
   async 'refuses updates that are not from Telegram'() {
     assert.equal(await says(ana, 'hi', { secret: 'wrong' }), 401);
@@ -232,6 +278,181 @@ const tests = {
     assert.deepEqual(events.at(-1).data.history, []);
     assert.equal(events.at(-1).data.memory, '');
     assert.equal((await reply(open, 'Too late')).status, 404);
+  },
+
+  // --- Chat Automation ---
+  async 'automation: another account gets its ID and is ignored'() {
+    assert.equal(await update({ business_connection: connection('link-ana', ana) }), 200);
+    assert.equal(sent.at(-1).chat_id, ana.id);
+    assert.match(sent.at(-1).text, /private.*ID is 1\./);
+    const before = events.length;
+    assert.equal(await inChat(cara, cara, 'Hi Ana', { link: 'link-ana' }), 200);
+    assert.equal(events.length, before);
+  },
+  async 'automation: the owner connects and starts in draft mode'() {
+    await update({ business_connection: connection('link-1', owner, { rights: {} }) });
+    assert.match(sent.at(-1).text, /may not reply yet/);
+    await update({ business_connection: connection('link-1', owner) });
+    assert.equal(sent.at(-1).chat_id, owner.id);
+    assert.match(sent.at(-1).text, /Draft mode/);
+  },
+  async 'automation: the owner sees the draft, and the contact sees nothing'() {
+    assert.equal(await inChat(cara, cara, 'Are you open on Friday?'), 200);
+    const event = events.at(-1);
+    assert.equal(event.type, 'telegram.contact_message');
+    assert.deepEqual(event.data.contact, { name: 'Cara Client' });
+    assert.equal(event.data.message, 'Are you open on Friday?');
+    const before = sent.length;
+    assert.equal((await reply(event, 'Yes, from nine.')).result, 'drafted');
+    assert.equal(sent.length, before + 1);
+    assert.equal(sent.at(-1).chat_id, owner.id);
+    assert.match(sent.at(-1).text, /Cara Client wrote:\nAre you open[^]*Yes, from nine\./);
+    assert.equal((await reply(event, 'Again')).status, 409);
+  },
+  async 'automation: only the owner can press Send, and it sends once'() {
+    const [send] = buttons();
+    const before = sent.length;
+    await press(send, ana);
+    assert.equal(sent.length, before);
+    telegramDown = true;
+    assert.match(await press(send), /Not sent/);
+    telegramDown = false;
+    await Promise.all([press(send), press(send)]);
+    assert.equal(sent.length, before + 1);
+    assert.deepEqual(sent.at(-1), { chat_id: cara.id, text: 'Yes, from nine.', business_connection_id: 'link-1' });
+    assert.match(await press(send), /already done/);
+  },
+  async 'automation: the history has both sides, also when Telegram reports our own answer'() {
+    const ours = 90_000 + sent.length;
+    await inChat(cara, owner, 'Yes, from nine.', { id: ours, extra: { sender_business_bot: { id: 111, is_bot: true, first_name: 'Bot' } } });
+    await inChat(cara, cara, 'Great, thanks');
+    assert.deepEqual(events.at(-1).data.history.map((m) => [m.role, m.text]), [
+      ['contact', 'Are you open on Friday?'],
+      ['assistant', 'Yes, from nine.'],
+    ]);
+  },
+  async 'automation: skip with a note tells only the owner'() {
+    const before = sent.length;
+    assert.equal((await reply(events.at(-1), undefined, { skip: true, note: 'Only a thank you.' })).result, 'skipped');
+    assert.equal(sent.length, before + 1);
+    assert.equal(sent.at(-1).chat_id, owner.id);
+    assert.match(sent.at(-1).text, /Only a thank you/);
+    await inChat(cara, cara, 'Bye');
+    assert.equal((await reply(events.at(-1), undefined, { skip: true })).result, 'skipped');
+    assert.equal(sent.length, before + 1);
+  },
+  async 'automation: the Skip button sends nothing'() {
+    await inChat(cara, cara, 'One more thing');
+    await reply(events.at(-1), 'Sure?');
+    const [send, skip] = buttons();
+    const before = sent.length;
+    assert.equal(await press(skip), 'Skipped');
+    assert.match(await press(send), /already done/);
+    assert.equal(sent.length, before);
+  },
+  async 'automation: /auto is only for the owner'() {
+    const before = events.length;
+    await says(ben, '/auto');
+    assert.ok(!/Automatic mode/.test(sent.at(-1).text));
+    assert.equal(await says(owner, '/auto'), 200);
+    assert.match(sent.at(-1).text, /Automatic mode/);
+    assert.equal(events.length, before);
+  },
+  async 'automation: in auto mode the answer goes out at once, and only for the newest message'() {
+    await inChat(dan, dan, 'Hello');
+    const first = events.at(-1);
+    await inChat(dan, dan, 'What does it cost?');
+    const second = events.at(-1);
+    assert.deepEqual(second.data.history.map((m) => m.text), ['Hello']);
+    const before = sent.length;
+    assert.equal((await reply(first, 'Hi')).status, 409);
+    assert.equal((await reply(second, 'I will ask.')).result, 'answered');
+    assert.equal(sent.length, before + 1);
+    assert.deepEqual(sent.at(-1), { chat_id: dan.id, text: 'I will ask.', business_connection_id: 'link-1' });
+  },
+  async 'automation: edits and deletions in Telegram also change the saved chat'() {
+    const id = nextUpdate;
+    await inChat(dan, dan, 'My code is 1234', { id });
+    await inChat(dan, dan, 'My code is hidden', { id, edited: true });
+    await inChat(dan, dan, 'ok?');
+    assert.equal(events.at(-1).data.history.at(-1).text, 'My code is hidden');
+    const { is_bot, ...chat } = dan;
+    await update({ deleted_business_messages: { business_connection_id: 'link-1', chat, message_ids: [id] } });
+    await inChat(dan, dan, 'and now?');
+    assert.ok(!JSON.stringify(events.at(-1).data).includes('My code'));
+  },
+  async 'automation: OpenBot offline: the contact hears nothing and a retry works'() {
+    const updateId = nextUpdate++;
+    const before = sent.length;
+    openbotStatus = 503;
+    assert.equal(await inChat(cara, cara, 'Still there?', { id: updateId, updateId }), 503);
+    openbotStatus = 202;
+    assert.equal(sent.length, before);
+    assert.equal(await inChat(cara, cara, 'Still there?', { id: updateId, updateId }), 200);
+    assert.equal((await reply(events.at(-1), 'Yes.')).result, 'answered');
+  },
+  async 'automation: when the owner answers, the bot stops and stays quiet'() {
+    await inChat(dan, dan, 'Can I call you?');
+    const open = events.at(-1);
+    await inChat(dan, owner, 'Yes, call me');
+    const before = [events.length, sent.length];
+    assert.equal((await reply(open, 'No calls')).status, 409);
+    assert.equal(await inChat(dan, dan, 'Calling now'), 200);
+    assert.deepEqual([events.length, sent.length], before);
+  },
+  async 'automation: login codes, bots, Saved Messages, groups and stickers stay private'() {
+    const before = [events.length, sent.length];
+    const telegram = { id: 777000, is_bot: false, first_name: 'Telegram' };
+    const bot = { id: 900, is_bot: true, first_name: 'Shop', username: 'shop_bot' };
+    await inChat(telegram, telegram, 'Login code: 12345');
+    await inChat(bot, bot, 'Your key');
+    await inChat(bot, owner, 'A key for the bot');
+    await inChat(owner, owner, 'Note to myself');
+    await inChat(cara, cara, 'hi', { extra: { chat: { id: -5, type: 'group' } } });
+    await inChat(cara, cara, undefined, { extra: { sticker: {} } });
+    assert.deepEqual([events.length, sent.length], before);
+  },
+  async 'automation: a connection that we missed is asked for at Telegram'() {
+    const eve = { id: 703, is_bot: false, first_name: 'Eve' };
+    await inChat(eve, eve, 'Hello there', { link: 'link-asked' });
+    assert.equal(events.at(-1).data.message, 'Hello there');
+    assert.equal(calls.filter(([method]) => method === 'getBusinessConnection').length, 1);
+  },
+  async 'automation: a reply token cannot cross over to the other kind of chat'() {
+    const { reply_token } = events.at(-1).data;
+    assert.match(reply_token, /^c/);
+    assert.equal((await post('/reply', { reply_token: reply_token.slice(1), text: 'x' })).status, 401);
+  },
+  async 'automation: old chats are erased every day'() {
+    const sql = "UPDATE contact_messages SET created_at = created_at - 31 * 86400000 WHERE text = 'Hello there'";
+    execFileSync(process.execPath, [wrangler, 'd1', 'execute', 'DB', '--local', '-c', config, '--persist-to', state, '--command', sql], {
+      cwd: root,
+      stdio: 'pipe',
+    });
+    const run = await fetch(`${worker}/cdn-cgi/handler/scheduled`);
+    assert.equal(run.status, 200);
+    const eve = { id: 703, is_bot: false, first_name: 'Eve' };
+    await inChat(eve, eve, 'Me again', { link: 'link-asked' });
+    assert.deepEqual(events.at(-1).data.history, []);
+  },
+  async 'automation: /forgetcontacts erases the chats, and a late answer goes nowhere'() {
+    const open = events.at(-1);
+    await says(owner, '/forgetcontacts');
+    const before = sent.length;
+    assert.equal((await reply(open, 'Late')).status, 409);
+    assert.equal(sent.length, before);
+    const eve = { id: 703, is_bot: false, first_name: 'Eve' };
+    await inChat(eve, eve, 'New start', { link: 'link-asked' });
+    assert.deepEqual(events.at(-1).data.history, []);
+  },
+  async 'automation: after disconnecting nothing is read or sent'() {
+    const open = events.at(-1);
+    for (const id of ['link-1', 'link-asked']) await update({ business_connection: connection(id, owner, { is_enabled: false }) });
+    assert.match(sent.at(-1).text, /Disconnected/);
+    const before = [events.length, sent.length];
+    assert.equal((await reply(open, 'Too late')).status, 409);
+    await inChat(cara, cara, 'Hello?');
+    assert.deepEqual([events.length, sent.length], before);
   },
 };
 

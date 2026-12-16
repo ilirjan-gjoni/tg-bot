@@ -1,9 +1,11 @@
 // Telegram -> this Worker (saves to the database) -> OpenBot -> POST /reply -> Telegram
+// This file: people who write to the bot. contacts.ts: people who write to the owner's own account.
+import { deleteOldMessages, handleContactReply, handleContactUpdate, handleOwnerCommand, isOwner } from './contacts';
 import { makeReplyToken, readReplyToken, safeEqual, telegramWebhookSecret } from './crypto';
 import * as db from './db';
 import type { Env } from './env';
 import { forwardToOpenBot } from './openbot';
-import { sendMessage, sendTyping, splitText, type TelegramUpdate } from './telegram';
+import { readText, sendMessage, sendTyping, splitText, type TelegramUpdate } from './telegram';
 
 const MAX_REPLY = 20_000;
 const MAX_MEMORY = 2_000;
@@ -33,6 +35,10 @@ export default {
       return json({ ok: false, error: 'Internal error' }, 500);
     }
   },
+
+  async scheduled(_event, env): Promise<void> {
+    await deleteOldMessages(env);
+  },
 } satisfies ExportedHandler<Env>;
 
 /** A new message from Telegram. Status 200 means "done"; any error status means "send it again later". */
@@ -41,15 +47,20 @@ async function handleTelegram(request: Request, env: Env, ctx: ExecutionContext)
   if (!safeEqual(secret, await telegramWebhookSecret(env))) return json({ ok: false, error: 'Unauthorized' }, 401);
 
   const update = await request.json<TelegramUpdate>();
+  if (!update.message) {
+    const status = await handleContactUpdate(update, env);
+    return json({ ok: status === 200 }, status);
+  }
   const message = update.message;
-  const from = message?.from;
+  const from = message.from;
   // Private chats only: in a group, one person's saved chats could show up in front of others.
-  if (!message || !from || from.is_bot || message.chat.type !== 'private') return json({ ok: true });
+  if (!from || from.is_bot || message.chat.type !== 'private') return json({ ok: true });
 
   const notify = (text: string) =>
     sendMessage(env, from.id, text).catch((error) => console.error('Notice not sent:', error));
 
-  const text = message.text?.trim() || (message.caption ? `[sent a file you cannot see] ${message.caption}` : '');
+  const text = readText(message);
+  if (isOwner(env, from.id) && (await handleOwnerCommand(env, from.id, text))) return json({ ok: true });
   const command = text.split(/\s/, 1)[0];
 
   if (command === '/forget') {
@@ -77,16 +88,19 @@ async function handleTelegram(request: Request, env: Env, ctx: ExecutionContext)
   ctx.waitUntil(sendTyping(env, from.id).catch(() => {}));
 
   const result = await forwardToOpenBot(env, update.update_id, {
-    reply_token: await makeReplyToken(env, saved.id),
-    user: {
-      id: from.id,
-      name: [from.first_name, from.last_name].filter(Boolean).join(' '),
-      username: from.username ?? null,
-      language: from.language_code ?? null,
+    type: 'telegram.message',
+    data: {
+      reply_token: await makeReplyToken(env, saved.id),
+      user: {
+        id: from.id,
+        name: [from.first_name, from.last_name].filter(Boolean).join(' '),
+        username: from.username ?? null,
+        language: from.language_code ?? null,
+      },
+      memory,
+      history: await db.getHistory(env.DB, from.id, saved.id, Number(env.HISTORY_LIMIT)),
+      message: text,
     },
-    memory,
-    history: await db.getHistory(env.DB, from.id, saved.id, Number(env.HISTORY_LIMIT)),
-    message: text,
   });
 
   if (result === 'accepted') {
@@ -110,8 +124,13 @@ async function handleTelegram(request: Request, env: Env, ctx: ExecutionContext)
 async function handleReply(request: Request, env: Env): Promise<Response> {
   const body = await request.json<Record<string, unknown> | null>().catch(() => null);
   const { reply_token: token, text, memory } = body ?? {};
-  const messageId = typeof token === 'string' ? await readReplyToken(env, token) : null;
-  if (messageId === null) return json({ ok: false, error: 'The reply_token is not valid.' }, 401);
+  const target = typeof token === 'string' ? await readReplyToken(env, token) : null;
+  if (!body || !target) return json({ ok: false, error: 'The reply_token is not valid.' }, 401);
+  if (target.kind === 'contact') {
+    const result = await handleContactReply(env, target.id, body);
+    return json(result.body, result.status);
+  }
+  const messageId = target.id;
 
   if (typeof text !== 'string' || !text.trim() || text.length > MAX_REPLY) {
     return json({ ok: false, error: `"text" must have 1 to ${MAX_REPLY} characters.` }, 400);

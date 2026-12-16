@@ -29,14 +29,20 @@ export function telegramWebhookSecret(env: Env): Promise<string> {
   return hmacHex(env.TELEGRAM_BOT_TOKEN, 'telegram-webhook');
 }
 
+/** bot: a message to the bot itself. contact: a message to the owner's own account. */
+export type ReplyKind = 'bot' | 'contact';
+
 /** A reply token allows one answer to one message, and nothing else. */
-export async function makeReplyToken(env: Env, messageId: number): Promise<string> {
-  return `${messageId}.${await hmacHex(env.TELEGRAM_BOT_TOKEN, `reply:${messageId}`)}`;
+export async function makeReplyToken(env: Env, messageId: number, kind: ReplyKind = 'bot'): Promise<string> {
+  const id = kind === 'contact' ? `c${messageId}` : `${messageId}`;
+  return `${id}.${await hmacHex(env.TELEGRAM_BOT_TOKEN, `reply:${id}`)}`;
 }
 
-/** Returns the message id, or null when the token is not valid. */
-export async function readReplyToken(env: Env, token: string): Promise<number | null> {
-  const id = /^([1-9][0-9]{0,14})\.[0-9a-f]{64}$/.exec(token)?.[1];
-  if (!id) return null;
-  return safeEqual(token, await makeReplyToken(env, Number(id))) ? Number(id) : null;
+/** Returns what the token is for, or null when it is not valid. */
+export async function readReplyToken(env: Env, token: string): Promise<{ kind: ReplyKind; id: number } | null> {
+  const match = /^(c?)([1-9][0-9]{0,14})\.[0-9a-f]{64}$/.exec(token);
+  if (!match) return null;
+  const kind = match[1] ? 'contact' : 'bot';
+  const id = Number(match[2]);
+  return safeEqual(token, await makeReplyToken(env, id, kind)) ? { kind, id } : null;
 }

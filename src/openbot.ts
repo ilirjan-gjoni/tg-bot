@@ -2,14 +2,27 @@ import { hmacHex } from './crypto';
 import type { HistoryItem } from './db';
 import type { Env } from './env';
 
-export interface OpenBotEvent {
+interface EventBase<Role> {
   /** Send this back to POST /reply with the answer. */
   reply_token: string;
-  user: { id: number; name: string; username: string | null; language: string | null };
-  memory: string;
-  history: HistoryItem[];
+  history: HistoryItem<Role>[];
   message: string;
 }
+
+/** Someone wrote to the bot. */
+export interface BotMessageEvent extends EventBase<'user' | 'assistant'> {
+  user: { id: number; name: string; username: string | null; language: string | null };
+  memory: string;
+}
+
+/** Someone wrote to the owner's own Telegram account. */
+export interface ContactMessageEvent extends EventBase<'contact' | 'owner' | 'assistant'> {
+  contact: { name: string };
+}
+
+export type OpenBotEvent =
+  | { type: 'telegram.message'; data: BotMessageEvent }
+  | { type: 'telegram.contact_message'; data: ContactMessageEvent };
 
 /**
  * accepted: OpenBot has the message.
@@ -20,9 +33,9 @@ export type ForwardResult = 'accepted' | 'retry' | 'rejected';
 
 export async function forwardToOpenBot(env: Env, updateId: number, event: OpenBotEvent): Promise<ForwardResult> {
   const body = JSON.stringify({
-    type: 'telegram.message',
+    type: event.type,
     occurredAt: new Date().toISOString(),
-    data: event,
+    data: event.data,
   });
   const timestamp = Math.floor(Date.now() / 1000);
   // The same update always has the same id, so OpenBot ignores a repeat.

@@ -2,13 +2,13 @@ import type { TelegramUser } from './telegram';
 
 export type Status = 'new' | 'waiting' | 'forwarded' | 'answered' | 'failed';
 
-export interface HistoryItem {
-  role: 'user' | 'assistant';
+export interface HistoryItem<Role = 'user' | 'assistant'> {
+  role: Role;
   text: string;
   at: string;
 }
 
-const HOUR = 60 * 60 * 1000;
+export const HOUR = 60 * 60 * 1000;
 /** An answer can come late, for example after an AI usage limit resets. */
 const REPLY_WINDOW = 7 * 24 * HOUR;
 /** Keeps one very long old message from filling the whole history. */
@@ -87,7 +87,12 @@ export async function getHistory(
     .prepare('SELECT role, text, created_at FROM messages WHERE user_id = ? AND id < ? ORDER BY id DESC LIMIT ?')
     .bind(userId, beforeId, limit)
     .all<{ role: 'user' | 'assistant'; text: string; created_at: number }>();
-  return results.reverse().map((row) => ({
+  return toHistory(results);
+}
+
+/** Turns rows that are newest first into a history that is oldest first. */
+export function toHistory<Role>(rows: { role: Role; text: string; created_at: number }[]): HistoryItem<Role>[] {
+  return rows.reverse().map((row) => ({
     role: row.role,
     text: row.text.length > HISTORY_TEXT_LIMIT ? `${row.text.slice(0, HISTORY_TEXT_LIMIT)} [...]` : row.text,
     at: new Date(row.created_at).toISOString(),
