@@ -48,7 +48,7 @@ if (off) {
 } else {
   // The same value as telegramWebhookSecret() in src/crypto.ts.
   const secret = crypto.createHmac('sha256', token).update('telegram-webhook').digest('hex');
-  // The Worker accepts this only when it has the same bot token. So the live bot cannot move to the test Worker.
+  // The Worker accepts this only when it has the same bot token, so a wrong token or address changes nothing.
   const check = await fetch(`${origin}/telegram`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },

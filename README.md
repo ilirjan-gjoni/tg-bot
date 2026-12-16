@@ -51,33 +51,17 @@ Commands for you, in the chat with the bot:
 | `/auto` | Answers go out at once |
 | `/forgetcontacts` | Erases all saved chats with your contacts |
 
-## Try a new feature with a test bot
-
-A bot can have only one address, so testing needs a second bot. The test Worker `tg-bot-test` has its own database, secrets and OpenBot routine, so the live bot is not touched.
+## Update the live bot
 
 | # | Command | What it does |
 |---|---------|--------------|
-| 1 | `/newbot` in @BotFather | Creates the test bot. Turn on its Secretary Mode too |
-| 2 | `npm run test:create` | Creates the test database |
-| 3 | `npm run test:migrate` | Creates its tables |
-| 4 | `npx wrangler secret put TELEGRAM_BOT_TOKEN --env test` | Paste the token of the **test** bot |
-| 5 | `npx wrangler secret put OPENBOT_WEBHOOK_SECRET --env test` | Paste the signing secret of the routine "Telegram TEST bot replies" |
-| 6 | `npm run test:deploy` | Puts the test Worker online |
-| 7 | `npm run connect -- https://tg-bot-test.<your-name>.workers.dev` | Paste the token of the **test** bot |
+| 1 | `npm run db:migrate` | Adds new tables. Saved chats stay |
+| 2 | `npm run deploy` | Puts the new code on the same Worker |
+| 3 | `npm run connect -- https://tg-bot.<your-name>.workers.dev` | Needed only when the bot must receive new kinds of updates, such as for Chat Automation |
 
-`npm run deploy` and `npm run db:migrate` change the live bot, so they work only on the branch `main`.
+Update the routine with `openbot-routine.md` before you deploy. The text also works with the older version.
 
-When the test is good, commit the branch and move it to the live bot:
-
-```
-git switch main
-git merge test-chat-automation
-npm run db:migrate
-npm run deploy
-npm run connect -- https://tg-bot.<your-name>.workers.dev
-```
-
-Then update the live routine with `openbot-routine.md`, and replace the test bot with the live one in Chat Automation.
+**Go back to the version without Chat Automation:** `git switch main`, then `npm run deploy`. The extra tables do no harm.
 
 ## Look at the saved data
 

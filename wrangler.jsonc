@@ -35,27 +35,6 @@
 			"database_name": "tg-bot",
 			"database_id": "8fb83896-7825-4f0e-b4e6-ced8be866055"
 		}
-	],
+	]
 	// "npm run db:create" adds the database here.
-
-	// A separate Worker for trying new features with a second bot. It shares nothing with the live one.
-	"env": {
-		"test": {
-			"name": "tg-bot-test",
-			"vars": {
-				"OPENBOT_WEBHOOK_URL": "https://signal.openbot.run/v1/webhooks/e67edf9e-3f73-4ad8-b53f-1b8eb5368d1a",
-				"HISTORY_LIMIT": "20",
-				"HOURLY_LIMIT": "30",
-				"OWNER_ID": "8636590917",
-				"QUIET_MINUTES": "30"
-			},
-			"secrets": {
-				"required": [
-					"TELEGRAM_BOT_TOKEN",
-					"OPENBOT_WEBHOOK_SECRET"
-				]
-			}
-			// "npm run test:create" adds the test database here.
-		}
-	}
 }
