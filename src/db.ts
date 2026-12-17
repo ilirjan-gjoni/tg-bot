@@ -54,6 +54,7 @@ export async function saveUserMessage(
   userId: number,
   updateId: number,
   text: string,
+  sentAt: number,
 ): Promise<{ id: number; status: Status }> {
   const row = await db
     .prepare(
@@ -62,16 +63,17 @@ export async function saveUserMessage(
        ON CONFLICT (update_id) DO UPDATE SET update_id = excluded.update_id
        RETURNING id, status`,
     )
-    .bind(userId, text, updateId, Date.now())
+    .bind(userId, text, updateId, sentAt)
     .first<{ id: number; status: Status }>();
   if (!row) throw new Error('The message was not saved.');
   return row;
 }
 
-export async function countLastHour(db: D1Database, userId: number): Promise<number> {
+/** How many messages the person sent in the hour before "until". */
+export async function countLastHour(db: D1Database, userId: number, until: number): Promise<number> {
   const count = await db
     .prepare(`SELECT COUNT(*) AS n FROM messages WHERE user_id = ? AND role = 'user' AND created_at > ?`)
-    .bind(userId, Date.now() - HOUR)
+    .bind(userId, until - HOUR)
     .first<number>('n');
   return count ?? 0;
 }

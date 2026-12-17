@@ -38,7 +38,8 @@ People write to you as usual, and the bot helps to answer in your name.
 - **Turn it on:** in @BotFather, open the bot's settings and turn on Secretary Mode. Then add the bot in Telegram under Settings, Chat Automation, and allow it to reply.
 - **Only your account works.** `OWNER_ID` in `wrangler.jsonc` is your Telegram user ID. Anyone else who adds the bot gets a notice with their own ID, and their chats are ignored.
 - **Draft mode** is the default: the bot shows you each answer with the buttons Send and Skip.
-- **You can always step in.** When you answer yourself, the bot drops its answer and stays out of that chat for 30 minutes (`QUIET_MINUTES`).
+- **You can always step in.** When you answer yourself, the bot drops its answer and stays out of that chat for 30 minutes (`QUIET_MINUTES`), counted from when you wrote.
+- **Old messages:** when OpenBot was off, messages arrive late. If one is older than 3 hours (`LATE_HOURS`), the bot shows you the answer first, also in automatic mode.
 - **Never read:** messages from Telegram itself (login codes), chats with bots, Saved Messages and groups.
 - **24 hours:** Telegram lets the bot answer only in chats where the person wrote within the last 24 hours.
 - **Saved data:** chats stay in the database for 30 days and go to your OpenBot agent, which writes the answers. Edits and deletions in Telegram also change the saved copy.
@@ -48,7 +49,7 @@ Commands for you, in the chat with the bot:
 | Command | What it does |
 |---------|--------------|
 | `/draft` | You approve each answer |
-| `/auto` | Answers go out at once |
+| `/auto` | Answers go out at once, except to old messages |
 | `/forgetcontacts` | Erases all saved chats with your contacts |
 
 ## Update the live bot
@@ -75,7 +76,7 @@ npx wrangler d1 execute DB --remote --command "SELECT user_id, role, text FROM m
 ## Good to know
 
 - **Settings** are in `wrangler.jsonc`: `HISTORY_LIMIT` (past messages sent along, 20) and `HOURLY_LIMIT` (messages per person per hour, 30). Deploy again after a change.
-- **OpenBot must be running** to answer. When it is off, the bot says so once, and Telegram sends the message again later. Telegram gives up after a while.
+- **OpenBot must be running** to answer. When it is off, people who write to the bot are told so once; people who write to your own account hear nothing. Telegram keeps the messages for up to 24 hours and delivers them when OpenBot is back. The bot uses the time when each message was written, not when it arrived.
 - **Private chats only.** Groups are ignored, so nobody's saved chat shows up in front of others.
 - **Text only.** For a photo or file with a caption, only the caption is used.
 - **`/forget`** erases a person from this database. Copies in the OpenBot chat stay until you delete them there.

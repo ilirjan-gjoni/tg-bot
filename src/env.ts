@@ -9,6 +9,8 @@ export interface Env {
   OWNER_ID: string;
   /** After the owner writes in a chat, the bot stays out of it for this long. */
   QUIET_MINUTES: string;
+  /** In auto mode, an answer to a message older than this goes to the owner first. */
+  LATE_HOURS: string;
   /** Only the local test sets this. */
   TELEGRAM_API_BASE?: string;
 }

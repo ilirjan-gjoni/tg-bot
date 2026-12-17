@@ -5,7 +5,7 @@ import { makeReplyToken, readReplyToken, safeEqual, telegramWebhookSecret } from
 import * as db from './db';
 import type { Env } from './env';
 import { forwardToOpenBot } from './openbot';
-import { readText, sendMessage, sendTyping, splitText, type TelegramUpdate } from './telegram';
+import { readText, sendMessage, sendTyping, sentAt, splitText, type TelegramUpdate } from './telegram';
 
 const MAX_REPLY = 20_000;
 const MAX_MEMORY = 2_000;
@@ -77,11 +77,11 @@ async function handleTelegram(request: Request, env: Env, ctx: ExecutionContext)
 
   let saved = await db.findByUpdate(env.DB, update.update_id);
   if (!saved) {
-    if ((await db.countLastHour(env.DB, from.id)) >= Number(env.HOURLY_LIMIT)) {
+    if ((await db.countLastHour(env.DB, from.id, sentAt(message))) >= Number(env.HOURLY_LIMIT)) {
       await notify(TEXTS.tooMany);
       return json({ ok: true });
     }
-    saved = await db.saveUserMessage(env.DB, from.id, update.update_id, text);
+    saved = await db.saveUserMessage(env.DB, from.id, update.update_id, text, sentAt(message));
   }
   if (saved.status !== 'new' && saved.status !== 'waiting') return json({ ok: true }); // a repeat
 
@@ -100,6 +100,7 @@ async function handleTelegram(request: Request, env: Env, ctx: ExecutionContext)
       memory,
       history: await db.getHistory(env.DB, from.id, saved.id, Number(env.HISTORY_LIMIT)),
       message: text,
+      sent_at: new Date(sentAt(message)).toISOString(),
     },
   });
 

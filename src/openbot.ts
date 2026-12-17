@@ -7,6 +7,8 @@ interface EventBase<Role> {
   reply_token: string;
   history: HistoryItem<Role>[];
   message: string;
+  /** When the person wrote it. "occurredAt" is when it was passed on, which can be many hours later. */
+  sent_at: string;
 }
 
 /** Someone wrote to the bot. */

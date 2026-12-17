@@ -111,11 +111,14 @@ const connection = (id, user, more = {}) => ({
   ...more,
 });
 
+/** Telegram's "date" of a message that was sent this many minutes ago. */
+const minutesAgo = (minutes) => Math.floor(Date.now() / 1000) - minutes * 60;
+const hoursSince = (time) => Math.round((Date.now() - Date.parse(time)) / 3_600_000);
 const post = (route, body, headers = {}) =>
   fetch(worker + route, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
-async function says(from, text, { updateId = nextUpdate++, secret = webhook.secret_token, type = 'private', extra = {} } = {}) {
-  const message = { message_id: updateId, from, chat: { id: from.id, type }, text, ...extra };
+async function says(from, text, { updateId = nextUpdate++, secret = webhook.secret_token, type = 'private', ago = 0, extra = {} } = {}) {
+  const message = { message_id: updateId, date: minutesAgo(ago), from, chat: { id: from.id, type }, text, ...extra };
   const response = await post('/telegram', { update_id: updateId, message }, { 'x-telegram-bot-api-secret-token': secret });
   return response.status;
 }
@@ -124,9 +127,9 @@ async function update(fields, updateId = nextUpdate++) {
   return response.status;
 }
 /** A message in the owner's own chat with "contact". */
-function inChat(contact, from, text, { link = 'link-1', id = nextUpdate, updateId, extra = {}, edited = false } = {}) {
+function inChat(contact, from, text, { link = 'link-1', id = nextUpdate, updateId, ago = 0, extra = {}, edited = false } = {}) {
   const { is_bot, ...chat } = contact;
-  const message = { message_id: id, business_connection_id: link, from, chat: { ...chat, type: 'private' }, text, ...extra };
+  const message = { message_id: id, date: minutesAgo(ago), business_connection_id: link, from, chat: { ...chat, type: 'private' }, text, ...extra };
   return update({ [edited ? 'edited_business_message' : 'business_message']: message }, updateId);
 }
 async function press(data, from = owner) {
@@ -399,6 +402,80 @@ const tests = {
     assert.equal((await reply(open, 'No calls')).status, 409);
     assert.equal(await inChat(dan, dan, 'Calling now'), 200);
     assert.deepEqual([events.length, sent.length], before);
+  },
+  async 'late: after a night offline, the messages of yesterday do not silence the bot today'() {
+    const fay = { id: 704, is_bot: false, first_name: 'Fay' };
+    const night = { id: nextUpdate, updateId: nextUpdate++, ago: 18 * 60 };
+    openbotStatus = 503;
+    assert.equal(await inChat(fay, fay, 'Good', night), 503);
+    openbotStatus = 202;
+    // OpenBot is back: Telegram delivers everything that waited, one after the other.
+    assert.equal(await inChat(fay, fay, 'Good', night), 200);
+    const old = events.at(-1);
+    assert.equal(old.data.message, 'Good');
+    assert.equal(hoursSince(old.data.sent_at), 18);
+    await inChat(fay, owner, 'Ok', { ago: 17 * 60 });
+    assert.equal((await reply(old, 'Too late')).status, 409);
+    await inChat(fay, fay, 'What are you doing today?');
+    const { message, sent_at, history } = events.at(-1).data;
+    assert.equal(message, 'What are you doing today?');
+    assert.ok(Date.now() - Date.parse(sent_at) < 60_000);
+    assert.deepEqual(
+      history.map((m) => [m.role, m.text, hoursSince(m.at)]),
+      [['contact', 'Good', 18], ['owner', 'Ok', 17]],
+    );
+    assert.equal((await reply(events.at(-1), 'I will ask.')).result, 'answered');
+    assert.equal(sent.at(-1).chat_id, fay.id);
+  },
+  async 'late: the 30-minute pause counts from when the owner really wrote'() {
+    const gus = { id: 705, is_bot: false, first_name: 'Gus' };
+    await inChat(gus, owner, 'Hi Gus', { ago: 31 });
+    await inChat(gus, gus, 'Hi, a question');
+    assert.equal(events.at(-1).data.message, 'Hi, a question');
+    await inChat(gus, owner, 'Sure', { ago: 20 });
+    const before = events.length;
+    await inChat(gus, gus, 'When?');
+    assert.equal(events.length, before);
+  },
+  async 'late: in auto mode an old message goes to the owner first'() {
+    const hal = { id: 706, is_bot: false, first_name: 'Hal' };
+    await inChat(hal, hal, 'Are you free today?', { ago: 18 * 60 });
+    const before = sent.length;
+    assert.equal((await reply(events.at(-1), 'Not yesterday, sorry.')).result, 'drafted');
+    assert.equal(sent.length, before + 1);
+    assert.equal(sent.at(-1).chat_id, owner.id);
+    assert.match(sent.at(-1).text, /^Hal wrote 18 hours ago:\nAre you free today\?[^]*message is old[^]*Not yesterday, sorry\.$/);
+    await press(buttons()[0]);
+    assert.deepEqual(sent.at(-1), { chat_id: hal.id, text: 'Not yesterday, sorry.', business_connection_id: 'link-1' });
+    await inChat(hal, hal, 'Hello again', { ago: 2 * 60 });
+    assert.equal((await reply(events.at(-1), 'Hello!')).result, 'answered');
+    assert.equal(sent.at(-1).chat_id, hal.id);
+  },
+  async 'late: after 24 hours the owner still hears about it, and the contact gets nothing'() {
+    const ida = { id: 707, is_bot: false, first_name: 'Ida' };
+    await inChat(ida, ida, 'Can I order?', { ago: 25 * 60 });
+    const before = sent.length;
+    assert.equal((await reply(events.at(-1), 'Yes!')).result, 'skipped');
+    assert.equal(sent.length, before + 1);
+    assert.equal(sent.at(-1).chat_id, owner.id);
+    assert.match(sent.at(-1).text, /^Ida wrote 25 hours ago:[^]*24 hours[^]*Yes!$/);
+    assert.equal(sent.at(-1).reply_markup, undefined);
+    assert.equal((await reply(events.at(-1), 'Again')).status, 409);
+  },
+  async 'late: people who write to the bot itself still get their answer'() {
+    const jon = { id: 3, is_bot: false, first_name: 'Jon' };
+    await says(jon, 'My wifi is slow', { ago: 10 * 60 });
+    assert.equal(hoursSince(events.at(-1).data.sent_at), 10);
+    assert.equal((await reply(events.at(-1), 'Sorry for the delay.')).ok, true);
+    assert.equal(sent.at(-1).chat_id, jon.id);
+    // The hourly limit (6) also counts by the time of sending.
+    for (let i = 0; i < 5; i++) await says(jon, `more ${i}`, { ago: 10 * 60 });
+    const before = events.length;
+    await says(jon, 'one too many', { ago: 10 * 60 });
+    assert.equal(events.length, before);
+    assert.match(sent.at(-1).text, /break/);
+    await says(jon, 'Hello today');
+    assert.equal(events.at(-1).data.message, 'Hello today');
   },
   async 'automation: login codes, bots, Saved Messages, groups and stickers stay private'() {
     const before = [events.length, sent.length];

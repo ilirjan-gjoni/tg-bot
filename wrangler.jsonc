@@ -16,7 +16,9 @@
 		// Chat Automation: the Telegram user ID of the only account that the bot may join.
 		"OWNER_ID": "8636590917",
 		// After you write in a chat yourself, the bot stays out of it for this many minutes.
-		"QUIET_MINUTES": "30"
+		"QUIET_MINUTES": "30",
+		// In automatic mode, you approve the answer first when the message is older than this many hours.
+		"LATE_HOURS": "3"
 	},
 	// Once a day: erases contact chats that are older than 30 days.
 	"triggers": {

@@ -19,6 +19,8 @@ export interface TelegramChat {
 
 export interface TelegramMessage {
   message_id: number;
+  /** When it was sent, in Unix seconds. It can reach us much later, see sentAt(). */
+  date: number;
   from?: TelegramUser;
   chat: TelegramChat;
   text?: string;
@@ -78,6 +80,12 @@ export function sendMessage(env: Env, chatId: number, text: string, options: obj
 export function sendTyping(env: Env, chatId: number) {
   return call(env, 'sendChatAction', { chat_id: chatId, action: 'typing' });
 }
+
+/**
+ * When the person sent the message, in milliseconds. Not the same as "now": while OpenBot is off,
+ * Telegram keeps the messages of a chat and delivers them together when it is back.
+ */
+export const sentAt = (message: TelegramMessage) => Math.min(message.date * 1000, Date.now());
 
 /** The text of a message, or '' when there is none to read. */
 export function readText(message: TelegramMessage): string {

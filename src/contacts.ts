@@ -8,6 +8,7 @@ import {
   call,
   readText,
   sendMessage,
+  sentAt,
   type BusinessConnection,
   type CallbackQuery,
   type TelegramMessage,
@@ -115,33 +116,33 @@ async function onMessage(env: Env, updateId: number, message: TelegramMessage): 
 
   const name = [chat.first_name, chat.last_name].filter(Boolean).join(' ') || chat.username || 'Someone';
   const text = readText(message);
+  const sent = sentAt(message);
 
   if (from.id === connection.user_id) {
     if (message.is_from_offline) return 200; // an automatic greeting does not mean that the owner is there
     // The owner answered personally, so an answer that is on its way is no longer needed.
     await env.DB.batch([
-      insertMessage(env, chat.id, name, 'owner', text || '[sent a file]', message.message_id, null),
+      insertMessage(env, chat.id, name, 'owner', text || '[sent a file]', message.message_id, null, sent),
       dropPending(env, chat.id),
     ]);
     return 200;
   }
 
-  const row = await insertMessage(env, chat.id, name, 'contact', text || '[sent a file]', message.message_id, 'new').first<{
-    id: number;
-    status: string;
-  }>();
+  const row = await insertMessage(
+    env, chat.id, name, 'contact', text || '[sent a file]', message.message_id, 'new', sent,
+  ).first<{ id: number; status: string }>();
   if (!row) throw new Error('The message was not saved.');
   if (row.status !== 'new') return 200; // a repeat
   // Several messages in a row get one answer, to the newest. The others are in its history.
   await dropPending(env, chat.id, row.id).run();
 
-  const now = Date.now();
+  // The pause counts from when the owner really wrote, not from when that message reached us.
   const recent = await env.DB.prepare(
     `SELECT COUNT(CASE WHEN role = 'owner' AND created_at > ?2 THEN 1 END) AS from_owner,
             COUNT(CASE WHEN role = 'contact' AND created_at > ?3 THEN 1 END) AS from_contact
      FROM contact_messages WHERE chat_id = ?1`,
   )
-    .bind(chat.id, now - Number(env.QUIET_MINUTES) * 60_000, now - HOUR)
+    .bind(chat.id, Date.now() - Number(env.QUIET_MINUTES) * 60_000, sent - HOUR)
     .first<{ from_owner: number; from_contact: number }>();
   if (!text || recent?.from_owner || (recent?.from_contact ?? 0) > Number(env.HOURLY_LIMIT)) {
     await setStatus(env, row.id, 'skipped');
@@ -161,6 +162,7 @@ async function onMessage(env: Env, updateId: number, message: TelegramMessage): 
       contact: { name },
       history: toHistory(results),
       message: text,
+      sent_at: new Date(sent).toISOString(),
     },
   });
   // The contact hears nothing about a problem: this is the owner's personal chat.
@@ -260,26 +262,38 @@ export async function handleContactReply(env: Env, messageId: number, body: Reco
   const connection = await currentConnection(env);
   if (!connection?.can_reply) return fail(409, 'The bot is not connected to the account, or may not reply.');
 
-  const next = skip === true ? 'skipped' : connection.mode === 'auto' ? 'answered' : 'drafted';
+  const written = await env.DB.prepare('SELECT created_at FROM contact_messages WHERE id = ?')
+    .bind(messageId)
+    .first<number>('created_at');
+  const age = Date.now() - (written ?? 0);
+  // An old message, such as "are you free today?" from yesterday, never gets an automatic answer.
+  const late = age > Number(env.LATE_HOURS) * HOUR;
   // Telegram allows an answer only within 24 hours.
+  const expired = age > DAY;
+  const next = skip === true || expired ? 'skipped' : connection.mode === 'auto' && !late ? 'answered' : 'drafted';
   const row = await env.DB.prepare(
     `UPDATE contact_messages SET status = ?, draft = ?
-     WHERE id = ? AND role = 'contact' AND status IN ('new', 'forwarded') AND created_at > ?
+     WHERE id = ? AND role = 'contact' AND status IN ('new', 'forwarded')
      RETURNING chat_id, contact_name, text`,
   )
-    .bind(next, next === 'drafted' ? text : null, messageId, Date.now() - DAY)
+    .bind(next, next === 'drafted' ? text : null, messageId)
     .first<{ chat_id: number; contact_name: string; text: string }>();
   if (!row) return fail(409, 'This message no longer needs an answer.');
 
   const question = row.text.length > 300 ? `${row.text.slice(0, 300)}...` : row.text;
-  const header = `${row.contact_name.slice(0, 100)} wrote:\n${question}`;
+  const when = late ? ` ${Math.round(age / HOUR)} hours ago` : '';
+  const header = `${row.contact_name.slice(0, 100)} wrote${when}:\n${question}`;
   try {
-    if (next === 'skipped') {
+    if (skip === true) {
       if (note) await sendMessage(env, connection.user_chat_id, `${header}\n\nI did not answer: ${note}`);
+    } else if (expired) {
+      const why = 'It is older than 24 hours, so Telegram does not let me answer.';
+      await sendMessage(env, connection.user_chat_id, `${header}\n\n${why} My suggestion:\n${text}`);
     } else if (next === 'answered') {
       await sendAsOwner(env, connection, row.chat_id, row.contact_name, text);
     } else {
-      await sendMessage(env, connection.user_chat_id, `${header}\n\nMy suggestion:\n${text}`, {
+      const why = connection.mode === 'auto' ? 'This message is old, so I did not answer by myself. ' : '';
+      await sendMessage(env, connection.user_chat_id, `${header}\n\n${why}My suggestion:\n${text}`, {
         reply_markup: {
           inline_keyboard: [
             [
@@ -305,7 +319,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 async function sendAsOwner(env: Env, connection: Connection, chatId: number, name: string, text: string): Promise<void> {
   const sent = await sendMessage(env, chatId, text, { business_connection_id: connection.id });
   // From here the message is out, so a database problem must not make anyone send it again.
-  await insertMessage(env, chatId, name, 'assistant', text, sent.message_id, null)
+  await insertMessage(env, chatId, name, 'assistant', text, sent.message_id, null, Date.now())
     .run()
     .catch((error) => console.error('Answer not saved:', error));
 }
@@ -318,6 +332,7 @@ function insertMessage(
   text: string,
   telegramMessageId: number,
   status: 'new' | null,
+  createdAt: number,
 ): D1PreparedStatement {
   return env.DB.prepare(
     `INSERT INTO contact_messages (chat_id, contact_name, role, text, telegram_message_id, status, created_at)
@@ -326,7 +341,7 @@ function insertMessage(
        -- Telegram can also report the bot's own answer as a message from the owner, before or after we save it.
        role = CASE WHEN role = 'assistant' THEN role ELSE excluded.role END
      RETURNING id, status`,
-  ).bind(chatId, name, role, text, telegramMessageId, status, Date.now());
+  ).bind(chatId, name, role, text, telegramMessageId, status, createdAt);
 }
 
 /** Cancels answers that are still on their way. A draft that the owner already sees stays. */
