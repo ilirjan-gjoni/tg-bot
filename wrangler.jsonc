@@ -8,13 +8,13 @@
 	},
 	"vars": {
 		// The OpenBot routine that answers the messages. Not a secret: every request is signed.
-		"OPENBOT_WEBHOOK_URL": "https://signal.openbot.run/v1/webhooks/6c27275f-3206-4e6d-ae7d-d8a2b081f2a5",
+		"OPENBOT_WEBHOOK_URL": "https://signal.openbot.run/v1/webhooks/a5c1dd6f-3485-4c5f-9dcc-7f212f4a2c56/NH9Y421z9jqmmD9QAWSqAeSmsOqgunvxhPq8GgiS3gc",
 		// How many past messages go along with each new one.
 		"HISTORY_LIMIT": "20",
 		// How many messages one person can send per hour. Each one uses your AI plan.
 		"HOURLY_LIMIT": "30",
 		// Chat Automation: the Telegram user ID of the only account that the bot may join.
-		"OWNER_ID": "8636590917",
+		"OWNER_ID": "6851187466",
 		// After you write in a chat yourself, the bot stays out of it for this many minutes.
 		"QUIET_MINUTES": "30",
 		// In automatic mode, you approve the answer first when the message is older than this many hours.
