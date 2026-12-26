@@ -2,6 +2,8 @@
 
 A Cloudflare Worker that saves every person and every message in a D1 database, and lets an OpenBot agent answer.
 
+> Test edit made from the `opencode-test` branch to try out the branch → push → PR workflow.
+
 ```
 Person -> Telegram -> Worker (saves the message) -> OpenBot (gets the message + past chat + notes)
 Person <- Telegram <- Worker (saves the answer)  <- OpenBot
